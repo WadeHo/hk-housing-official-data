@@ -2,3 +2,4 @@ requests>=2.32.0
 pandas>=2.2.0
 pyarrow>=17.0.0
 huggingface_hub>=0.26.0
+pdfplumber>=0.11.4

@@ -77,7 +77,7 @@
     "category": "hos",
     "url": "https://www.housingauthority.gov.hk/hos/common/pdf/transactions/transactions-onlai.pdf"
   },
-  {
+{
     "development_name": "FUNG TAK ESTATE",
     "developer": "Housing Authority",
     "category": "tps",
@@ -89,3 +89,9 @@
     "category": "tps",
     "url": "https://www.housingauthority.gov.hk/mini-site/tps/common/pdf/transactions/transactions-taktin.pdf"
   }
+  {
+    "development_name": "Sierra Terrace",
+    "developer": "HKHS",
+    "category": "hkhs",
+    "page_url": "https://sierraterrace.hkhs.com/en/sales-info/register-of-transactions/"
+  },

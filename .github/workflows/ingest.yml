@@ -29,6 +29,12 @@ jobs:
           HF_REPO_ID: ${{ secrets.HF_REPO_ID }}
         run: python ingest_hkma_housing.py
 
+      - name: Run Tier 1 DATA.GOV.HK housing pipeline
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_REPO_ID: ${{ secrets.HF_REPO_ID }}
+        run: python ingest_datagovhk_housing.py
+        
       - name: Commit quality_log.csv
         run: |
           git config user.name "github-actions[bot]"

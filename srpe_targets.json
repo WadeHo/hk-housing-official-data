@@ -6,15 +6,93 @@
     "url": "https://salesfile.hld.com.hk/RegisterOfTransactions/www.therichmond.com.hk/RT_TheRichmond_20260922.pdf"
   },
   {
-    "development_name": "VAU Residence",
-    "developer": "Vanke HK",
+    "development_name": "The Harmonie",
+    "developer": "Henderson Land",
     "category": "private",
-    "url": "https://www.vauresidence.com.hk/site/assets/files/17096/vaurot261005.pdf"
+    "url": "https://salesfile.hld.com.hk/RegisterOfTransactions/www.theharmonie.com.hk/rt_PT0061_01_202402201700.pdf"
+  },
+  {
+    "development_name": "high park II",
+    "developer": "Asia Standard",
+    "category": "private",
+    "url": "https://www.highpark.hk/uploaded_files/news_p2/11/tc_%E6%88%90%E4%BA%A4%E7%B4%80%E9%8C%84%E5%86%8A%20(%E6%A0%B9%E6%93%9A%20(%E4%B8%80%E6%89%8B%E4%BD%8F%E5%AE%85%E7%89%A9%E6%A5%AD%E9%8A%B7%E5%94%AE%E6%A2%9D%E4%BE%8B)%E7%AC%AC60%E6%A2%9D%E6%89%80%E5%82%99%E5%AD%98).pdf"
+  },
+  {
+    "development_name": "KT Marina 2",
+    "developer": "K Wah / Wheelock / COLI",
+    "category": "private",
+    "url": "https://www.ktmarina2.com.hk/api/uploads/Updates/KT%20Marina%202%20-%20ROT%202026%2011%2016.pdf"
+  },
+  {
+    "development_name": "PORTO",
+    "developer": "Wang On Properties",
+    "category": "private",
+    "url": "https://www.themet.com.hk/download.php?site_id=29&id=914&file=PORTO_ROT_20261119.pdf&type=news"
+  },
+  {
+    "development_name": "33 Clearwater Bay",
+    "developer": "Private Developer",
+    "category": "private",
+    "url": "https://33clearwaterbay.com.hk/assets/pdf/register_of_transactions/01-informationoftransaction-23102026.pdf"
+  },
+  {
+    "development_name": "Sierra Terrace",
+    "developer": "HKHS",
+    "category": "hkhs",
+    "url": "https://sierraterrace.hkhs.com/uploads/Sierra-Terrace_ROT_20261023.pdf"
   },
   {
     "development_name": "LONG FUNG COURT",
     "developer": "Housing Authority",
     "category": "hos",
     "url": "https://www.housingauthority.gov.hk/hos/common/pdf/transactions/transactions-longfung.pdf"
+  },
+  {
+    "development_name": "KAI YEUNG COURT",
+    "developer": "Housing Authority",
+    "category": "hos",
+    "url": "https://www.housingauthority.gov.hk/hos/common/pdf/transactions/transactions-kaiyeung.pdf"
+  },
+  {
+    "development_name": "WUI HEI COURT",
+    "developer": "Housing Authority",
+    "category": "hos",
+    "url": "https://www.housingauthority.gov.hk/hos/common/pdf/transactions/transactions-wuihei.pdf"
+  },
+  {
+    "development_name": "YU FUNG COURT",
+    "developer": "Housing Authority",
+    "category": "hos",
+    "url": "https://www.housingauthority.gov.hk/hos/common/pdf/transactions/transactions-yufung.pdf"
+  },
+  {
+    "development_name": "LONG TIN COURT",
+    "developer": "Housing Authority",
+    "category": "hos",
+    "url": "https://www.housingauthority.gov.hk/hos/common/pdf/transactions/transactions-longtin.pdf"
+  },
+  {
+    "development_name": "ON PAK COURT",
+    "developer": "Housing Authority",
+    "category": "hos",
+    "url": "https://www.housingauthority.gov.hk/hos/common/pdf/transactions/transactions-onpak.pdf"
+  },
+  {
+    "development_name": "ON LAI COURT",
+    "developer": "Housing Authority",
+    "category": "hos",
+    "url": "https://www.housingauthority.gov.hk/hos/common/pdf/transactions/transactions-onlai.pdf"
+  },
+  {
+    "development_name": "FUNG TAK ESTATE",
+    "developer": "Housing Authority",
+    "category": "tps",
+    "url": "https://www.hkha.gov.hk/mini-site/tps/common/pdf/transactions//transactions-fungtak.pdf"
+  },
+  {
+    "development_name": "TAK TIN ESTATE",
+    "developer": "Housing Authority",
+    "category": "tps",
+    "url": "https://www.hkha.gov.hk/mini-site/tps/common/pdf/transactions//transactions-taktin.pdf"
   }
 ]

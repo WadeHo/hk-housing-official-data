@@ -36,12 +36,6 @@
     "url": "https://33clearwaterbay.com.hk/assets/pdf/register_of_transactions/01-informationoftransaction-23102026.pdf"
   },
   {
-    "development_name": "Sierra Terrace",
-    "developer": "HKHS",
-    "category": "hkhs",
-    "url": "https://sierraterrace.hkhs.com/uploads/Sierra-Terrace_ROT_20261023.pdf"
-  },
-  {
     "development_name": "LONG FUNG COURT",
     "developer": "Housing Authority",
     "category": "hos",
@@ -87,12 +81,11 @@
     "development_name": "FUNG TAK ESTATE",
     "developer": "Housing Authority",
     "category": "tps",
-    "url": "https://www.hkha.gov.hk/mini-site/tps/common/pdf/transactions//transactions-fungtak.pdf"
+    "url": "https://www.housingauthority.gov.hk/mini-site/tps/common/pdf/transactions/transactions-fungtak.pdf"
   },
   {
     "development_name": "TAK TIN ESTATE",
     "developer": "Housing Authority",
     "category": "tps",
-    "url": "https://www.hkha.gov.hk/mini-site/tps/common/pdf/transactions//transactions-taktin.pdf"
+    "url": "https://www.housingauthority.gov.hk/mini-site/tps/common/pdf/transactions/transactions-taktin.pdf"
   }
-]

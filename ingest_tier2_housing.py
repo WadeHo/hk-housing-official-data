@@ -1,8 +1,10 @@
 import csv
 import io
+import json
 import os
 import re
 import xml.etree.ElementTree as ET
+import zipfile
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
@@ -17,6 +19,7 @@ TMP_DIR = Path("data_tmp")
 TMP_DIR.mkdir(exist_ok=True)
 QUALITY_LOG = Path("quality_log.csv")
 CKAN_API = "https://data.gov.hk/en-data/api/3/action/package_show"
+HEADERS = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36"}
 
 
 def strip_ns(tag: str) -> str:
@@ -24,7 +27,7 @@ def strip_ns(tag: str) -> str:
 
 
 def get_ckan_resources(dataset_id: str) -> list[dict]:
-    resp = requests.get(CKAN_API, params={"id": dataset_id}, timeout=30)
+    resp = requests.get(CKAN_API, params={"id": dataset_id}, headers=HEADERS, timeout=30)
     resp.raise_for_status()
     payload = resp.json()
     if not payload.get("success"):
@@ -34,6 +37,17 @@ def get_ckan_resources(dataset_id: str) -> list[dict]:
 
 def to_https(url: str) -> str:
     return str(url).replace("http://", "https://", 1)
+
+
+def decode_csv_bytes(raw: bytes) -> pd.DataFrame:
+    for enc in ("utf-8-sig", "utf-8", "cp1252", "latin1"):
+        try:
+            df = pd.read_csv(io.StringIO(raw.decode(enc)), dtype=str, keep_default_na=False)
+            df.columns = [str(c).strip() for c in df.columns]
+            return df
+        except Exception:
+            continue
+    raise ValueError("Failed to decode CSV bytes")
 
 
 def append_quality_log(row: dict) -> None:
@@ -98,9 +112,10 @@ def load_lr_consideration_all_years() -> pd.DataFrame:
         name = str(res.get("name", ""))
         m = re.search(r"(19|20)\d{2}", name) or re.search(r"(19|20)\d{2}", url)
         year = m.group(0) if m else "unknown"
-        resp = requests.get(url, timeout=45)
+        resp = requests.get(url, headers=HEADERS, timeout=45)
         resp.raise_for_status()
-        data = resp.json()
+        # 修正：使用 utf-8-sig 剝離香港政府 JSON 常見的 UTF-8 BOM
+        data = json.loads(resp.content.decode("utf-8-sig"))
         if isinstance(data, list) and data:
             sub = pd.json_normalize(data)
             sub.insert(0, "year", year)
@@ -118,16 +133,22 @@ def load_bd_building_age() -> pd.DataFrame:
     if not csv_res:
         raise ValueError("CSV resource not found for hk-bd-opendata-building-information")
     url = to_https(csv_res[0]["url"])
-    resp = requests.get(url, timeout=90)
+    resp = requests.get(url, headers=HEADERS, timeout=90)
     resp.raise_for_status()
-    for enc in ("utf-8-sig", "utf-8", "cp1252", "latin1"):
-        try:
-            df = pd.read_csv(io.StringIO(resp.content.decode(enc)), dtype=str, keep_default_na=False)
-            df.columns = [str(c).strip() for c in df.columns]
-            return df
-        except Exception:
-            continue
-    raise ValueError("Failed to decode BD CSV")
+
+    buf = io.BytesIO(resp.content)
+    # 修正：CSDI 下載端點通常回傳 ZIP 壓縮包，先檢查並自動解壓內部 CSV
+    if zipfile.is_zipfile(buf):
+        frames = []
+        with zipfile.ZipFile(buf) as zf:
+            csv_names = [n for n in zf.namelist() if n.lower().endswith(".csv") and not n.startswith("__MACOSX")]
+            if not csv_names:
+                raise ValueError(f"ZIP contains no CSV: {zf.namelist()}")
+            for cname in csv_names:
+                frames.append(decode_csv_bytes(zf.read(cname)))
+        return pd.concat(frames, ignore_index=True)
+
+    return decode_csv_bytes(resp.content)
 
 
 def load_landsd_presale_gml() -> pd.DataFrame:
@@ -135,10 +156,24 @@ def load_landsd_presale_gml() -> pd.DataFrame:
     gml_res = [r for r in resources if "GML" in str(r.get("format", "")).upper() or str(r.get("url", "")).lower().endswith(".gml")]
     if not gml_res:
         raise ValueError("GML resource not found for hk-landsd-openmap-lao-pcrd")
-    resp = requests.get(to_https(gml_res[0]["url"]), timeout=60)
+    url = to_https(gml_res[0]["url"])
+    resp = requests.get(url, headers=HEADERS, timeout=60)
     resp.raise_for_status()
-    root = ET.fromstring(resp.content)
 
+    raw = resp.content
+    buf = io.BytesIO(raw)
+    if zipfile.is_zipfile(buf):
+        with zipfile.ZipFile(buf) as zf:
+            gml_names = [n for n in zf.namelist() if n.lower().endswith((".gml", ".xml")) and not n.startswith("__MACOSX")]
+            if not gml_names:
+                raise ValueError(f"ZIP contains no GML/XML: {zf.namelist()}")
+            raw = zf.read(gml_names[0])
+
+    head_preview = raw[:200].decode("utf-8", errors="ignore").strip().lower()
+    if head_preview.startswith("<!doctype html") or head_preview.startswith("<html"):
+        raise ValueError(f"Received HTML instead of GML from {url}")
+
+    root = ET.fromstring(raw)
     rows = []
     for elem in root.iter():
         if strip_ns(elem.tag) in ("featureMember", "member"):
@@ -148,7 +183,6 @@ def load_landsd_presale_gml() -> pd.DataFrame:
                     tag = strip_ns(child.tag)
                     if len(child) == 0 and child.text and child.text.strip():
                         txt = child.text.strip()
-                        # 略過過長的幾何多邊形座標串，保留乾淨屬性與單點座標
                         if tag in ("posList", "coordinates") and len(txt) > 300:
                             continue
                         rec[tag] = txt
@@ -161,7 +195,6 @@ def load_landsd_presale_gml() -> pd.DataFrame:
 
 def parse_generic_xml_records(xml_bytes: bytes) -> list[dict]:
     root = ET.fromstring(xml_bytes)
-    # 找出最常重複出現且內含子欄位的紀錄標籤
     tag_counts = Counter(strip_ns(e.tag) for e in root.iter() if len(e) >= 2)
     if not tag_counts:
         return []
@@ -189,7 +222,7 @@ def load_rvd_names_of_buildings() -> pd.DataFrame:
     all_rows = []
     for res in xml_res:
         vol_name = str(res.get("name", ""))
-        resp = requests.get(to_https(res["url"]), timeout=90)
+        resp = requests.get(to_https(res["url"]), headers=HEADERS, timeout=90)
         resp.raise_for_status()
         parsed = parse_generic_xml_records(resp.content)
         for r in parsed:
@@ -211,32 +244,34 @@ def run_pipeline() -> None:
     hf_api = HfApi(token=hf_token) if hf_token and hf_repo_id else None
 
     tasks = [
-        ("lr_residential_asp_by_price_range", load_lr_consideration_all_years),
-        ("bd_private_building_age_records", load_bd_building_age),
-        ("landsd_presale_consent_residential", load_landsd_presale_gml),
-        ("rvd_names_of_buildings", load_rvd_names_of_buildings),
+        ("lr_residential_asp_by_price_range", load_lr_consideration_all_years, False),
+        ("bd_private_building_age_records", load_bd_building_age, False),
+        ("landsd_presale_consent_residential", load_landsd_presale_gml, True),
+        ("rvd_names_of_buildings", load_rvd_names_of_buildings, False),
     ]
 
-    failures = []
-    for name, loader in tasks:
+    hard_failures = []
+    for name, loader, soft_fail in tasks:
         try:
             df = loader()
             save_and_upload(df, name, ts_utc, ts_hkt, hf_api, hf_repo_id)
         except Exception as exc:
-            failures.append((name, str(exc)))
+            status = "SOFT_FAIL" if soft_fail else "ERROR"
+            if not soft_fail:
+                hard_failures.append((name, str(exc)))
             append_quality_log({
                 "timestamp_utc": ts_utc,
                 "timestamp_hkt": ts_hkt,
                 "dataset": name,
-                "status": "ERROR",
+                "status": status,
                 "rows_total": 0,
                 "latest_pk": "",
                 "note": str(exc)[:200],
             })
-            print(f"[ERROR] {name}: {exc}")
+            print(f"[{status}] {name}: {exc}")
 
-    if failures:
-        raise RuntimeError(f"Failed Tier 2 datasets: {failures}")
+    if hard_failures:
+        raise RuntimeError(f"Failed Tier 2 datasets: {hard_failures}")
 
 
 if __name__ == "__main__":

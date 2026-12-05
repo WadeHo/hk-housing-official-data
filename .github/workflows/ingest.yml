@@ -34,6 +34,12 @@ jobs:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           HF_REPO_ID: ${{ secrets.HF_REPO_ID }}
         run: python ingest_datagovhk_housing.py
+
+      - name: Run Tier 2 official housing pipeline
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_REPO_ID: ${{ secrets.HF_REPO_ID }}
+        run: python ingest_tier2_housing.py
         
       - name: Commit quality_log.csv
         run: |

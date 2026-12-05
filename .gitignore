@@ -1,0 +1,5 @@
+*.parquet
+*.pdf
+.env
+__pycache__/
+data_tmp/

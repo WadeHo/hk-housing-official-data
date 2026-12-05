@@ -6,6 +6,7 @@ import re
 from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
+from urllib.parse import urljoin
 
 import pandas as pd
 import pdfplumber
@@ -99,7 +100,17 @@ def append_quality_log(row: dict) -> None:
         if not file_exists:
             writer.writeheader()
         writer.writerow(row)
-
+        
+def resolve_pdf_url(target: dict) -> str:
+    if target.get("url"):
+        return target["url"]
+    page_url = target["page_url"]
+    resp = requests.get(page_url, headers=HEADERS, timeout=30)
+    resp.raise_for_status()
+    matches = re.findall(r'href=["\']([^"\']+\.pdf(?:\?[^"\']*)?)["\']', resp.text, re.IGNORECASE)
+    if not matches:
+        raise ValueError(f"No PDF link found on {page_url}")
+    return urljoin(page_url, matches[0])
 
 def run_pipeline() -> None:
     now_utc = datetime.now(timezone.utc)
@@ -118,9 +129,10 @@ def run_pipeline() -> None:
     for target in targets:
         dev = target["development_name"]
         try:
-            resp = requests.get(target["url"], headers=HEADERS, timeout=60)
+            pdf_url = resolve_pdf_url(target)
+            resp = requests.get(pdf_url, headers=HEADERS, timeout=60)
             resp.raise_for_status()
-            parsed_rows, total_pages = parse_register_pdf(resp.content, target)
+            parsed_rows, total_pages = parse_register_pdf(resp.content, {**target, "url": pdf_url})
             if not parsed_rows:
                 raise ValueError("0 transaction rows extracted")
 

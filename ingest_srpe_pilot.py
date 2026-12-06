@@ -107,10 +107,22 @@ def resolve_pdf_url(target: dict) -> str:
     page_url = target["page_url"]
     resp = requests.get(page_url, headers=HEADERS, timeout=30)
     resp.raise_for_status()
-    matches = re.findall(r'href=["\']([^"\']+\.pdf(?:\?[^"\']*)?)["\']', resp.text, re.IGNORECASE)
-    if not matches:
-        raise ValueError(f"No PDF link found on {page_url}")
-    return urljoin(page_url, matches[0])
+
+    # 先將 JSON 內常見的 \/ 還原成 /，再全文掃描 .pdf 連結
+    text = resp.text.replace(r"\/", "/")
+    matches = re.findall(
+        r'((?:https?://|/)[^\s"\'<>\\]+\.pdf(?:\?[^\s"\'<>\\]*)?)',
+        text,
+        re.IGNORECASE,
+    )
+    if matches:
+        # 優先挑檔名含 ROT / register / transaction 的連結
+        rot_matches = [m for m in matches if any(k in m.lower() for k in ("rot", "register", "transaction"))]
+        return urljoin(page_url, rot_matches[0] if rot_matches else matches[0])
+
+    if target.get("fallback_url"):
+        return target["fallback_url"]
+    raise ValueError(f"No PDF link found on {page_url}")
 
 def run_pipeline() -> None:
     now_utc = datetime.now(timezone.utc)

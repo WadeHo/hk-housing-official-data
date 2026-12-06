@@ -1,0 +1,31 @@
+name: Housing Data Watchdog
+
+on:
+  schedule:
+    # Daily at 04:30 UTC (12:30 HKT — 45 min after the 11:45 HKT ingest schedule)
+    - cron: "30 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  watchdog:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install lightweight dependencies
+        run: pip install --quiet huggingface_hub
+
+      - name: Run Read-Only Housing Watchdog
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_REPO_ID: ${{ vars.HF_REPO_ID || secrets.HF_REPO_ID }}
+        run: python watchdog.py

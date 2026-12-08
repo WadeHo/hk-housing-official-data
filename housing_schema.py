@@ -55,7 +55,7 @@ def clean_and_type_dataframe(
 
         # Normalize text & convert placeholder missing tokens to NaN
         s = out[col].map(lambda v: None if pd.isna(v) else normalize_text(v))
-        s = s.map(lambda v: None if (v is None or v.lower() in MISSING_TOKENS) else v)
+        s = s.map(lambda v: None if (pd.isna(v) or str(v).lower() in MISSING_TOKENS) else str(v))
 
         if _is_non_numeric_col(col, force_text):
             out[col] = s
@@ -86,8 +86,8 @@ def clean_and_type_dataframe(
                 s.astype("object")
                 .map(
                     lambda v: None
-                    if v is None
-                    else v.replace(",", "").replace("%", "").replace("HK$", "").replace("$", "").strip()
+                    if pd.isna(v)
+                    else str(v).replace(",", "").replace("%", "").replace("HK$", "").replace("$", "").strip()
                 )
             )
             num_series = pd.to_numeric(full_cleaned, errors="coerce")
@@ -113,7 +113,7 @@ def align_merged_dtypes(old_df: pd.DataFrame, new_df: pd.DataFrame) -> pd.DataFr
             cleaned = (
                 aligned_old[col]
                 .map(lambda v: None if pd.isna(v) else normalize_text(v))
-                .map(lambda v: None if (v is None or v.lower() in MISSING_TOKENS) else v.replace(",", "").replace("%", "").strip())
+                .map(lambda v: None if (pd.isna(v) or str(v).lower() in MISSING_TOKENS) else str(v).replace(",", "").replace("%", "").strip())
             )
             aligned_old[col] = pd.to_numeric(cleaned, errors="coerce")
         elif not pd.api.types.is_numeric_dtype(new_df[col]) and not pd.api.types.is_bool_dtype(new_df[col]):

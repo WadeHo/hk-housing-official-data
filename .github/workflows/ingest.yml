@@ -25,29 +25,38 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+          cache: "pip"
 
       - name: Install dependencies
         run: pip install -r requirements.txt
 
       - name: Run Tier 1 HKMA housing pipeline
+        id: tier1_hkma
+        continue-on-error: true
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           HF_REPO_ID: ${{ vars.HF_REPO_ID || secrets.HF_REPO_ID }}
         run: python ingest_hkma_housing.py
 
       - name: Run Tier 1 DATA.GOV.HK housing pipeline
+        id: tier1_datagovhk
+        continue-on-error: true
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           HF_REPO_ID: ${{ vars.HF_REPO_ID || secrets.HF_REPO_ID }}
         run: python ingest_datagovhk_housing.py
 
       - name: Run Tier 2 official housing pipeline
+        id: tier2_official
+        continue-on-error: true
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           HF_REPO_ID: ${{ vars.HF_REPO_ID || secrets.HF_REPO_ID }}
         run: python ingest_tier2_housing.py
 
       - name: Run Tier 3 SRPE PDF pilot
+        id: tier3_srpe
+        continue-on-error: true
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           HF_REPO_ID: ${{ vars.HF_REPO_ID || secrets.HF_REPO_ID }}
@@ -70,3 +79,13 @@ jobs:
               sleep $((RANDOM % 8 + 3))
             done
           fi
+
+      - name: Fail job if any pipeline tier failed
+        if: >-
+          steps.tier1_hkma.outcome == 'failure' ||
+          steps.tier1_datagovhk.outcome == 'failure' ||
+          steps.tier2_official.outcome == 'failure' ||
+          steps.tier3_srpe.outcome == 'failure'
+        run: |
+          echo "One or more housing ingestion tiers failed (see step logs above)." >&2
+          exit 1

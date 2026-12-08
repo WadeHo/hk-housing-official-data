@@ -14,13 +14,24 @@ import pandas as pd
 import requests
 from huggingface_hub import HfApi
 
-from housing_schema import clean_and_type_dataframe
+from housing_schema import (
+    clean_and_type_dataframe,
+    download_existing_parquet,
+    guard_full_replace_regression,
+    upload_parquet_with_retry,
+    validate_housing_quality_gate,
+)
 
 HKT = ZoneInfo("Asia/Hong_Kong")
 TMP_DIR = Path("data_tmp")
 TMP_DIR.mkdir(exist_ok=True)
 QUALITY_LOG = Path("quality_log.csv")
 CKAN_API = "https://data.gov.hk/en-data/api/3/action/package_show"
+LANDSD_WFS_GEOJSON_URL = (
+    "https://portal.csdi.gov.hk/server/services/common/"
+    "landsd_rcd_1637303511514_65978/MapServer/WFSServer"
+    "?service=WFS&version=2.0.0&request=GetFeature&typeNames=csdi:LAO_PCRD&outputFormat=GEOJSON"
+)
 HEADERS = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36"}
 
 
@@ -68,27 +79,26 @@ def save_and_upload(
     ts_utc: str,
     ts_hkt: str,
     hf_api: HfApi | None,
+    hf_token: str | None,
     hf_repo_id: str | None,
 ) -> None:
     if df.empty:
         raise ValueError(f"Empty dataframe for {name}")
 
-    df = clean_and_type_dataframe(df)
+    df = clean_and_type_dataframe(df, normalize_headers=True)
     df["ingested_at_utc"] = ts_utc
     df["ingested_at_hkt"] = ts_hkt
+    validate_housing_quality_gate(df, name)
 
     local_path = TMP_DIR / f"{name}.parquet"
     path_in_repo = f"data/{name}.parquet"
-    df.to_parquet(local_path, index=False)
 
     if hf_api and hf_repo_id:
-        hf_api.upload_file(
-            path_or_fileobj=str(local_path),
-            path_in_repo=path_in_repo,
-            repo_id=hf_repo_id,
-            repo_type="dataset",
-            commit_message=f"Update {name} ({ts_utc})",
-        )
+        old_df = download_existing_parquet(hf_token, hf_repo_id, path_in_repo)
+        guard_full_replace_regression(old_df, df, name, min_retention_ratio=0.80)
+
+    df.to_parquet(local_path, index=False)
+    upload_parquet_with_retry(hf_api, local_path, path_in_repo, hf_repo_id, f"Update {name} ({ts_utc})")
 
     append_quality_log({
         "timestamp_utc": ts_utc,
@@ -113,7 +123,6 @@ def load_lr_consideration_all_years() -> pd.DataFrame:
         year = m.group(0) if m else "unknown"
         resp = requests.get(url, headers=HEADERS, timeout=45)
         resp.raise_for_status()
-        # 修正：使用 utf-8-sig 剝離香港政府 JSON 常見的 UTF-8 BOM
         data = json.loads(resp.content.decode("utf-8-sig"))
         if isinstance(data, list) and data:
             sub = pd.json_normalize(data)
@@ -136,7 +145,6 @@ def load_bd_building_age() -> pd.DataFrame:
     resp.raise_for_status()
 
     buf = io.BytesIO(resp.content)
-    # 修正：CSDI 下載端點通常回傳 ZIP 壓縮包，先檢查並自動解壓內部 CSV
     if zipfile.is_zipfile(buf):
         frames = []
         with zipfile.ZipFile(buf) as zf:
@@ -150,9 +158,36 @@ def load_bd_building_age() -> pd.DataFrame:
     return decode_csv_bytes(resp.content)
 
 
+def parse_landsd_wfs_geojson(payload: dict) -> pd.DataFrame:
+    features = payload.get("features") or []
+    rows = []
+    for feat in features:
+        if not isinstance(feat, dict):
+            continue
+        props = dict(feat.get("properties") or {})
+        geom = feat.get("geometry") or {}
+        coords = geom.get("coordinates")
+        if isinstance(coords, list) and len(coords) >= 2 and isinstance(coords[0], (int, float)):
+            props["longitude"] = float(coords[0])
+            props["latitude"] = float(coords[1])
+        if props:
+            rows.append(props)
+    return pd.DataFrame(rows)
+
+
 def load_landsd_presale_gml() -> pd.DataFrame:
+    # Primary: direct CSDI WFS GeoJSON service (bypasses interactive HTML geoportal page)
+    try:
+        r_wfs = requests.get(LANDSD_WFS_GEOJSON_URL, headers=HEADERS, timeout=60)
+        r_wfs.raise_for_status()
+        df_wfs = parse_landsd_wfs_geojson(r_wfs.json())
+        if not df_wfs.empty:
+            return df_wfs
+    except Exception:
+        pass
+
+    # Fallback: CKAN GML/ZIP links
     resources = get_ckan_resources("hk-landsd-openmap-lao-pcrd")
-    # Prefer direct downloadable GML/ZIP/XML links over interactive CSDI geoportal HTML pages
     candidates = [
         r for r in resources
         if ("GML" in str(r.get("format", "")).upper() or str(r.get("url", "")).lower().endswith((".gml", ".zip", ".xml")))
@@ -185,10 +220,6 @@ def load_landsd_presale_gml() -> pd.DataFrame:
             if not gml_names:
                 raise ValueError(f"ZIP contains no GML/XML: {zf.namelist()}")
             raw = zf.read(gml_names[0])
-
-    head_preview = raw[:200].decode("utf-8", errors="ignore").strip().lower()
-    if head_preview.startswith("<!doctype html") or head_preview.startswith("<html"):
-        raise ValueError(f"Received HTML instead of GML from {url}")
 
     root = ET.fromstring(raw)
     rows = []
@@ -271,7 +302,7 @@ def run_pipeline() -> None:
     for name, loader, soft_fail in tasks:
         try:
             df = loader()
-            save_and_upload(df, name, ts_utc, ts_hkt, hf_api, hf_repo_id)
+            save_and_upload(df, name, ts_utc, ts_hkt, hf_api, hf_token, hf_repo_id)
         except Exception as exc:
             status = "SOFT_FAIL" if soft_fail else "ERROR"
             if not soft_fail:

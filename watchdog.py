@@ -116,8 +116,14 @@ def find_hf_parquet_size(parquet_map: dict[str, int], keyword: str) -> tuple[str
 NUMERIC_SCHEMA_EXPECTATIONS = {
     "hkma_hibor_daily": 1,
     "hkma_interbank_liquidity_daily": 1,
+    "hkma_residential_mortgage_monthly": 1,
     "rvd_private_domestic_price_index_monthly": 1,
     "rvd_private_domestic_rent_index_monthly": 1,
+    "cci_constituent_estates": 1,
+    "ha_tps_sale_transactions": 1,
+    "lr_residential_asp_by_price_range": 1,
+    "bd_private_building_age_records": 1,
+    "landsd_presale_consent_residential": 1,
     "srpe_pilot_transactions": 1,
 }
 
@@ -125,6 +131,8 @@ NUMERIC_SCHEMA_EXPECTATIONS = {
 def audit_parquet_numeric_schema(hf_token: str | None, hf_repo_id: str | None, hf_path: str, min_num_cols: int) -> str | None:
     if not hf_repo_id or not hf_path:
         return None
+    import re as _re
+    cjk_re = _re.compile(r"[\u3400-\u9fff\uf900-\ufaff]")
     try:
         local_p = hf_hub_download(
             repo_id=hf_repo_id,
@@ -136,6 +144,12 @@ def audit_parquet_numeric_schema(hf_token: str | None, hf_repo_id: str | None, h
         df = pd.read_parquet(local_p)
         if df.empty:
             return "parquet_empty(0 rows)"
+        cjk_cols = [str(c) for c in df.columns if cjk_re.search(str(c))]
+        if cjk_cols:
+            return f"cjk_headers({len(cjk_cols)})"
+        bad_cols = [str(c) for c in df.columns if str(c).strip().lower().startswith("unnamed:")]
+        if bad_cols:
+            return f"unnamed_headers({len(bad_cols)})"
         num_cols = sum(1 for c in df.columns if pd.api.types.is_numeric_dtype(df[c]))
         if num_cols < min_num_cols:
             return f"all_string_schema(num_cols={num_cols}<{min_num_cols})"

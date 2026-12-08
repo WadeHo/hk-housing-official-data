@@ -9,7 +9,13 @@ import pandas as pd
 import requests
 from huggingface_hub import HfApi
 
-from housing_schema import clean_and_type_dataframe
+from housing_schema import (
+    clean_and_type_dataframe,
+    download_existing_parquet,
+    guard_full_replace_regression,
+    upload_parquet_with_retry,
+    validate_housing_quality_gate,
+)
 
 HKT = ZoneInfo("Asia/Hong_Kong")
 TMP_DIR = Path("data_tmp")
@@ -81,27 +87,26 @@ def save_and_upload(
     ts_utc: str,
     ts_hkt: str,
     hf_api: HfApi | None,
+    hf_token: str | None,
     hf_repo_id: str | None,
 ) -> None:
     if df.empty:
         raise ValueError(f"Empty dataframe for {name}")
 
-    df = clean_and_type_dataframe(df)
+    df = clean_and_type_dataframe(df, normalize_headers=True)
     df["ingested_at_utc"] = ts_utc
     df["ingested_at_hkt"] = ts_hkt
+    validate_housing_quality_gate(df, name)
 
     local_path = TMP_DIR / f"{name}.parquet"
     path_in_repo = f"data/{name}.parquet"
-    df.to_parquet(local_path, index=False)
 
     if hf_api and hf_repo_id:
-        hf_api.upload_file(
-            path_or_fileobj=str(local_path),
-            path_in_repo=path_in_repo,
-            repo_id=hf_repo_id,
-            repo_type="dataset",
-            commit_message=f"Update {name} ({ts_utc})",
-        )
+        old_df = download_existing_parquet(hf_token, hf_repo_id, path_in_repo)
+        guard_full_replace_regression(old_df, df, name, min_retention_ratio=0.85)
+
+    df.to_parquet(local_path, index=False)
+    upload_parquet_with_retry(hf_api, local_path, path_in_repo, hf_repo_id, f"Update {name} ({ts_utc})")
 
     num_cols = sum(1 for c in df.columns if pd.api.types.is_numeric_dtype(df[c]))
     append_quality_log({
@@ -167,7 +172,7 @@ def run_pipeline() -> None:
     for name, loader in tasks:
         try:
             df = loader()
-            save_and_upload(df, name, ts_utc, ts_hkt, hf_api, hf_repo_id)
+            save_and_upload(df, name, ts_utc, ts_hkt, hf_api, hf_token, hf_repo_id)
         except Exception as exc:
             failures.append((name, str(exc)))
             append_quality_log({

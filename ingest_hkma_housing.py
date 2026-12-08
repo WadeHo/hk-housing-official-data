@@ -6,13 +6,15 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 import requests
-from huggingface_hub import HfApi, hf_hub_download
-try:
-    from huggingface_hub.errors import EntryNotFoundError
-except ImportError:
-    from huggingface_hub.utils import EntryNotFoundError
+from huggingface_hub import HfApi
 
-from housing_schema import align_merged_dtypes, clean_and_type_dataframe
+from housing_schema import (
+    align_merged_dtypes,
+    clean_and_type_dataframe,
+    download_existing_parquet,
+    upload_parquet_with_retry,
+    validate_housing_quality_gate,
+)
 
 HKT = ZoneInfo("Asia/Hong_Kong")
 TMP_DIR = Path("data_tmp")
@@ -82,6 +84,7 @@ def run_pipeline() -> None:
     hf_repo_id = os.environ.get("HF_REPO_ID")
     hf_api = HfApi(token=hf_token) if hf_token and hf_repo_id else None
 
+    failures: list[tuple[str, str]] = []
     for ep in ENDPOINTS:
         name = ep["name"]
         pk = ep["pk"]
@@ -98,44 +101,31 @@ def run_pipeline() -> None:
             df_new["ingested_at_utc"] = ts_utc
             df_new["ingested_at_hkt"] = ts_hkt
 
-            # 若 Hugging Face 已有舊檔，先拉回合併去重（僅 EntryNotFoundError 才開新檔，網路異常直接中斷防洗掉歷史）
-            if hf_api:
-                try:
-                    existing_file = hf_hub_download(
-                        repo_id=hf_repo_id,
-                        filename=path_in_repo,
-                        repo_type="dataset",
-                        token=hf_token,
-                        force_download=True,
-                    )
-                    df_old = pd.read_parquet(existing_file)
-                    df_old = align_merged_dtypes(df_old, df_new)
-                    df_merged = pd.concat([df_old, df_new], ignore_index=True)
-                except EntryNotFoundError:
-                    df_merged = df_new
+            df_old = download_existing_parquet(hf_token, hf_repo_id, path_in_repo) if hf_api else None
+            old_unique_count = 0
+            if df_old is not None and not df_old.empty:
+                old_unique_count = int(df_old.dropna(subset=[pk])[pk].nunique()) if pk in df_old.columns else len(df_old)
+                df_old, df_new = align_merged_dtypes(df_old, df_new)
+                df_merged = pd.concat([df_old, df_new], ignore_index=True)
             else:
                 df_merged = df_new
 
             df_merged = df_merged.dropna(subset=[pk])
             df_merged = df_merged.drop_duplicates(subset=[pk], keep="last").sort_values(by=pk).reset_index(drop=True)
 
-            # Data Quality Gate 斷言
+            # Data Quality Gate & zero historical row loss assertion
+            assert len(df_merged) >= old_unique_count, (
+                f"Historical row loss in {name}: old_unique={old_unique_count}, merged={len(df_merged)}"
+            )
             assert df_merged.duplicated(subset=[pk]).sum() == 0, f"Duplicate PK detected in {name}"
             if name == "hkma_hibor_daily" and "ir_1m" in df_merged.columns:
                 assert pd.api.types.is_numeric_dtype(df_merged["ir_1m"]), "ir_1m must be numeric dtype"
                 ir_1m = df_merged["ir_1m"].dropna()
                 assert ((ir_1m >= 0) & (ir_1m <= 25)).all(), "ir_1m out of valid range (0-25%)"
+            validate_housing_quality_gate(df_merged, name)
 
             df_merged.to_parquet(local_path, index=False)
-
-            if hf_api:
-                hf_api.upload_file(
-                    path_or_fileobj=str(local_path),
-                    path_in_repo=path_in_repo,
-                    repo_id=hf_repo_id,
-                    repo_type="dataset",
-                    commit_message=f"Update {name} ({ts_utc})",
-                )
+            upload_parquet_with_retry(hf_api, local_path, path_in_repo, hf_repo_id, f"Update {name} ({ts_utc})")
 
             latest_pk = str(df_merged[pk].iloc[-1])
             append_quality_log({
@@ -150,6 +140,7 @@ def run_pipeline() -> None:
             print(f"[OK] {name}: {len(df_merged)} rows (latest={latest_pk})")
 
         except Exception as exc:
+            failures.append((name, str(exc)))
             append_quality_log({
                 "timestamp_utc": ts_utc,
                 "timestamp_hkt": ts_hkt,
@@ -160,7 +151,9 @@ def run_pipeline() -> None:
                 "note": str(exc)[:200],
             })
             print(f"[ERROR] {name}: {exc}")
-            raise
+
+    if failures:
+        raise RuntimeError(f"Failed HKMA datasets: {failures}")
 
 
 if __name__ == "__main__":

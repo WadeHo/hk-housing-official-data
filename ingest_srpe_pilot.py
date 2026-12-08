@@ -6,13 +6,21 @@ import re
 import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
-from zoneinfo import ZoneInfo
 from urllib.parse import urljoin
+from zoneinfo import ZoneInfo
 
 import pandas as pd
 import pdfplumber
 import requests
 from huggingface_hub import HfApi
+
+from housing_schema import (
+    align_merged_dtypes,
+    download_existing_parquet,
+    guard_full_replace_regression,
+    upload_parquet_with_retry,
+    validate_housing_quality_gate,
+)
 
 HKT = ZoneInfo("Asia/Hong_Kong")
 TMP_DIR = Path("data_tmp")
@@ -23,7 +31,10 @@ HEADERS = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36"}
 
 DATE_RE = re.compile(r"\b(\d{1,2}[-/]\d{1,2}[-/]\d{4})\b")
 PRICE_RE = re.compile(r"(?:HK\$|\$)?\s*([1-9]\d{0,2}(?:,\d{3})+(?:\.\d{1,2})?)")
-CANCEL_KEYWORDS = ("終止", "撤銷", "未有進展", "terminated", "cancelled", "canceled", "did not proceed", "not proceeded further", "not proceeded")
+CANCEL_STATUS_RE = re.compile(
+    r"(?:交易再未有進展|買賣合約(?:已)?終止|已撤銷|transaction\s+has\s+not\s+proceeded|did\s+not\s+proceed\s+further|agreement\s+(?:was\s+)?terminated|cancelled\s+on)",
+    re.IGNORECASE,
+)
 
 
 def clean_cell(val) -> str:
@@ -49,9 +60,11 @@ def normalize_date_iso(raw_date: str) -> str | None:
 
 
 def extract_price_hkd(cells: list[str], category: str = "private") -> float | None:
-    # 租置計劃 (TPS) 單位成交價常低於 50 萬港元（約 15 萬至 50 萬），依類別設定合理下限
+    # 租置計劃 (TPS) / 居屋單位成交價常低於 50 萬港元
     min_price = 100_000 if category.lower() in ("tps", "hos") else 500_000
-    for c in cells:
+    # Prefer statutory price columns (index 3..8) before scanning trailing payment/remark cells
+    search_order = cells[3:9] + cells[:3] + cells[9:]
+    for c in search_order:
         for m in PRICE_RE.finditer(c):
             num = float(m.group(1).replace(",", ""))
             if min_price <= num <= 2_000_000_000:
@@ -75,11 +88,9 @@ def parse_register_pdf(pdf_bytes: bytes, target: dict) -> tuple[list[dict], int]
                         continue
 
                     row_text = " | ".join(c for c in cells if c)
-                    # 跳過表頭列
                     if "Date of PASP" in row_text or "成交金額" in row_text or "Description of Residential" in row_text:
                         continue
 
-                    # 檢查前 4 欄是否含法定日期（相容 HOS/TPS 第 0 欄為序號或單位編號而日期右移一欄之版面）
                     first_four = cells[:4]
                     dates_in_first_four = [DATE_RE.search(c).group(1) if DATE_RE.search(c) else "" for c in first_four]
                     if not any(dates_in_first_four[:3]):
@@ -89,14 +100,14 @@ def parse_register_pdf(pdf_bytes: bytes, target: dict) -> tuple[list[dict], int]
                     if price_hkd is None:
                         continue
 
-                    # 偵測是否為「序號/編號置前」版面（col 0 無日期、col 1 才是 PASP 日期），避免把 col 2 的正常 ASP 日期誤判為撻訂
                     date_offset = 1 if (not dates_in_first_four[0] and len(dates_in_first_four) >= 2 and bool(dates_in_first_four[1])) else 0
                     pasp_raw = dates_in_first_four[date_offset] if len(dates_in_first_four) > date_offset else ""
                     asp_raw = dates_in_first_four[date_offset + 1] if len(dates_in_first_four) > date_offset + 1 else ""
                     term_raw = dates_in_first_four[date_offset + 2] if len(dates_in_first_four) > date_offset + 2 else ""
 
-                    row_lower = row_text.lower()
-                    is_cancelled = bool(term_raw) or any(kw in row_lower for kw in CANCEL_KEYWORDS)
+                    # Check statutory termination date OR explicit cancellation phrase (avoid boilerplate false positives)
+                    term_col_text = cells[date_offset + 2] if len(cells) > date_offset + 2 else ""
+                    is_cancelled = bool(term_raw) or bool(CANCEL_STATUS_RE.search(term_col_text)) or bool(CANCEL_STATUS_RE.search(row_text))
 
                     col_a_val = cells[0] if len(cells) > 0 else ""
                     col_b_val = cells[1] if len(cells) > 1 else ""
@@ -112,12 +123,32 @@ def parse_register_pdf(pdf_bytes: bytes, target: dict) -> tuple[list[dict], int]
                         "pasp_date_iso": normalize_date_iso(pasp_raw),
                         "asp_date_iso": normalize_date_iso(asp_raw),
                         "termination_date_iso": normalize_date_iso(term_raw),
-                        "transaction_price_hkd": price_hkd,
-                        "is_cancelled": is_cancelled,
+                        "transaction_price_hkd": float(price_hkd),
+                        "is_cancelled": bool(is_cancelled),
                         "raw_row_text": row_text[:600],
                         "source_pdf_url": target["url"],
                     })
     return rows_out, total_pages
+
+
+def merge_srpe_by_development(
+    old_df: pd.DataFrame | None,
+    new_df: pd.DataFrame,
+    succeeded_devs: set[str],
+) -> pd.DataFrame:
+    """Replace only developments that succeeded today; preserve historical rows for temporarily failing targets."""
+    if old_df is None or old_df.empty or "development_name" not in old_df.columns:
+        merged = new_df.copy()
+    else:
+        kept_old = old_df[~old_df["development_name"].isin(succeeded_devs)].copy()
+        if not kept_old.empty:
+            kept_old, aligned_new = align_merged_dtypes(kept_old, new_df)
+            merged = pd.concat([kept_old, aligned_new], ignore_index=True)
+        else:
+            merged = new_df.copy()
+    guard_full_replace_regression(old_df, merged, "srpe_pilot_transactions", min_retention_ratio=0.85)
+    validate_housing_quality_gate(merged, "srpe_pilot_transactions")
+    return merged
 
 
 def append_quality_log(row: dict) -> None:
@@ -128,7 +159,8 @@ def append_quality_log(row: dict) -> None:
         if not file_exists:
             writer.writeheader()
         writer.writerow(row)
-        
+
+
 def resolve_pdf_candidates(target: dict) -> list[str]:
     if target.get("url"):
         return [target["url"]]
@@ -158,6 +190,7 @@ def resolve_pdf_candidates(target: dict) -> list[str]:
         raise ValueError(f"No PDF link found on {page_url}")
     return candidates
 
+
 def run_pipeline() -> None:
     now_utc = datetime.now(timezone.utc)
     now_hkt = now_utc.astimezone(HKT)
@@ -170,7 +203,7 @@ def run_pipeline() -> None:
 
     targets = json.loads(TARGETS_FILE.read_text(encoding="utf-8"))
     all_rows = []
-    success_count = 0
+    succeeded_devs: set[str] = set()
 
     for target in targets:
         dev = target["development_name"]
@@ -198,7 +231,7 @@ def run_pipeline() -> None:
 
             cancelled_cnt = sum(1 for r in parsed_rows if r["is_cancelled"])
             all_rows.extend(parsed_rows)
-            success_count += 1
+            succeeded_devs.add(dev)
 
             append_quality_log({
                 "timestamp_utc": ts_utc,
@@ -225,23 +258,19 @@ def run_pipeline() -> None:
     if not all_rows:
         raise RuntimeError("No SRPE pilot PDF rows extracted across all targets")
 
-    df = pd.DataFrame(all_rows)
-    df["ingested_at_utc"] = ts_utc
-    df["ingested_at_hkt"] = ts_hkt
+    new_df = pd.DataFrame(all_rows)
+    new_df["ingested_at_utc"] = ts_utc
+    new_df["ingested_at_hkt"] = ts_hkt
+
+    path_in_repo = "data/srpe_pilot_transactions.parquet"
+    old_df = download_existing_parquet(hf_token, hf_repo_id, path_in_repo) if hf_api else None
+    merged = merge_srpe_by_development(old_df, new_df, succeeded_devs)
 
     local_path = TMP_DIR / "srpe_pilot_transactions.parquet"
-    df.to_parquet(local_path, index=False)
+    merged.to_parquet(local_path, index=False)
+    upload_parquet_with_retry(hf_api, local_path, path_in_repo, hf_repo_id, f"Update srpe_pilot_transactions ({ts_utc})")
 
-    if hf_api and hf_repo_id:
-        hf_api.upload_file(
-            path_or_fileobj=str(local_path),
-            path_in_repo="data/srpe_pilot_transactions.parquet",
-            repo_id=hf_repo_id,
-            repo_type="dataset",
-            commit_message=f"Update srpe_pilot_transactions ({ts_utc})",
-        )
-
-    print(f"[DONE] SRPE Pilot uploaded: {len(df)} total rows across {success_count}/{len(targets)} PDFs")
+    print(f"[DONE] SRPE Pilot uploaded: {len(merged)} total rows across {len(succeeded_devs)}/{len(targets)} freshly parsed PDFs")
 
 
 if __name__ == "__main__":

@@ -173,3 +173,30 @@ timestamp_utc,timestamp_hkt,dataset,status,rows_total,latest_pk,note
 2026-12-08T14:04:51Z,2026-12-08T22:04:51+08:00,hkma_interbank_liquidity_daily,ERROR,0,,'float' object has no attribute 'lower'
 2026-12-08T14:14:04Z,2026-12-08T22:14:04+08:00,hkma_hibor_daily,OK,1500,2026-11-30,uploaded_to_hf
 2026-12-08T14:14:04Z,2026-12-08T22:14:04+08:00,hkma_interbank_liquidity_daily,ERROR,0,,'float' object has no attribute 'lower'
+2026-12-08T14:18:23Z,2026-12-08T22:18:23+08:00,hkma_hibor_daily,OK,1500,2026-11-30,uploaded_to_hf
+2026-12-08T14:18:23Z,2026-12-08T22:18:23+08:00,hkma_interbank_liquidity_daily,OK,1502,2026-12-08,uploaded_to_hf
+2026-12-08T14:18:23Z,2026-12-08T22:18:23+08:00,hkma_residential_mortgage_monthly,OK,119,2026-10,uploaded_to_hf
+2026-12-08T14:19:00Z,2026-12-08T22:19:00+08:00,rvd_private_domestic_price_index_monthly,OK,407,cols=19|num=8,uploaded_to_hf
+2026-12-08T14:19:00Z,2026-12-08T22:19:00+08:00,rvd_private_domestic_rent_index_monthly,OK,407,cols=19|num=8,uploaded_to_hf
+2026-12-08T14:19:00Z,2026-12-08T22:19:00+08:00,cci_constituent_estates,OK,150,cols=13|num=3,uploaded_to_hf
+2026-12-08T14:19:00Z,2026-12-08T22:19:00+08:00,ha_tps_sale_transactions,OK,157523,cols=13|num=2,uploaded_to_hf
+2026-12-08T14:19:26Z,2026-12-08T22:19:26+08:00,lr_residential_asp_by_price_range,OK,484,cols=16|num=12,uploaded_to_hf
+2026-12-08T14:19:26Z,2026-12-08T22:19:26+08:00,bd_private_building_age_records,OK,51354,cols=25|num=7,uploaded_to_hf
+2026-12-08T14:19:26Z,2026-12-08T22:19:26+08:00,landsd_presale_consent_residential,SOFT_FAIL,0,,Received HTML portal page instead of GML from https://portal.csdi.gov.hk/geoportal/?datasetId=landsd_rcd_1637303511514_65978
+2026-12-08T14:19:26Z,2026-12-08T22:19:26+08:00,rvd_names_of_buildings,OK,20104,cols=19|num=1,uploaded_to_hf
+2026-12-08T14:20:11Z,2026-12-08T22:20:11+08:00,srpe_pilot::THE RICHMOND,OK,93,pages=16|cancelled=3,parsed_ok
+2026-12-08T14:20:11Z,2026-12-08T22:20:11+08:00,srpe_pilot::The Harmonie,OK,280,pages=35|cancelled=4,parsed_ok
+2026-12-08T14:20:11Z,2026-12-08T22:20:11+08:00,srpe_pilot::high park II,OK,405,pages=144|cancelled=3,parsed_ok
+2026-12-08T14:20:11Z,2026-12-08T22:20:11+08:00,srpe_pilot::KT Marina 2,OK,497,pages=229|cancelled=4,parsed_ok
+2026-12-08T14:20:11Z,2026-12-08T22:20:11+08:00,srpe_pilot::PORTO,OK,75,pages=85|cancelled=0,parsed_ok
+2026-12-08T14:20:11Z,2026-12-08T22:20:11+08:00,srpe_pilot::33 Clearwater Bay,OK,17,pages=7|cancelled=0,parsed_ok
+2026-12-08T14:20:11Z,2026-12-08T22:20:11+08:00,srpe_pilot::Sierra Terrace,SOFT_FAIL,0,,Not a valid PDF file from https://sierraterrace.hkhs.com/uploads/Sierra-Terrace_ROT_20261118.pdf
+2026-12-08T14:20:11Z,2026-12-08T22:20:11+08:00,srpe_pilot::LONG FUNG COURT,OK,1337,pages=113|cancelled=0,parsed_ok
+2026-12-08T14:20:11Z,2026-12-08T22:20:11+08:00,srpe_pilot::KAI YEUNG COURT,OK,1398,pages=118|cancelled=0,parsed_ok
+2026-12-08T14:20:11Z,2026-12-08T22:20:11+08:00,srpe_pilot::WUI HEI COURT,OK,774,pages=66|cancelled=0,parsed_ok
+2026-12-08T14:20:11Z,2026-12-08T22:20:11+08:00,srpe_pilot::YU FUNG COURT,OK,1333,pages=113|cancelled=0,parsed_ok
+2026-12-08T14:20:11Z,2026-12-08T22:20:11+08:00,srpe_pilot::LONG TIN COURT,OK,3178,pages=267|cancelled=0,parsed_ok
+2026-12-08T14:20:11Z,2026-12-08T22:20:11+08:00,srpe_pilot::ON PAK COURT,OK,423,pages=24|cancelled=0,parsed_ok
+2026-12-08T14:20:11Z,2026-12-08T22:20:11+08:00,srpe_pilot::ON LAI COURT,OK,1429,pages=121|cancelled=0,parsed_ok
+2026-12-08T14:20:11Z,2026-12-08T22:20:11+08:00,srpe_pilot::FUNG TAK ESTATE,OK,89,pages=20|cancelled=0,parsed_ok
+2026-12-08T14:20:11Z,2026-12-08T22:20:11+08:00,srpe_pilot::TAK TIN ESTATE,OK,111,pages=24|cancelled=0,parsed_ok

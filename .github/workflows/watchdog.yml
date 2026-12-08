@@ -2,16 +2,21 @@ name: Housing Data Watchdog
 
 on:
   schedule:
-    # Daily at 04:30 UTC (12:30 HKT — 45 min after the 11:45 HKT ingest schedule)
-    - cron: "30 4 * * *"
+    # Daily at 04:33 UTC (12:33 HKT — off-peak odd minute after ingest)
+    - cron: "33 4 * * *"
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
 jobs:
   watchdog:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -21,8 +26,8 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install lightweight dependencies
-        run: pip install --quiet huggingface_hub
+      - name: Install dependencies
+        run: pip install --quiet huggingface_hub pandas pyarrow
 
       - name: Run Read-Only Housing Watchdog
         env:

@@ -2,15 +2,21 @@ name: Ingest HK Housing Official Data
 
 on:
   schedule:
-    - cron: "45 3 * * *"
+    # Daily at 03:47 UTC (11:47 HKT, off-peak odd minute)
+    - cron: "47 3 * * *"
   workflow_dispatch:
 
 permissions:
   contents: write
 
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
 jobs:
   ingest:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -26,31 +32,41 @@ jobs:
       - name: Run Tier 1 HKMA housing pipeline
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
-          HF_REPO_ID: ${{ secrets.HF_REPO_ID }}
+          HF_REPO_ID: ${{ vars.HF_REPO_ID || secrets.HF_REPO_ID }}
         run: python ingest_hkma_housing.py
 
       - name: Run Tier 1 DATA.GOV.HK housing pipeline
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
-          HF_REPO_ID: ${{ secrets.HF_REPO_ID }}
+          HF_REPO_ID: ${{ vars.HF_REPO_ID || secrets.HF_REPO_ID }}
         run: python ingest_datagovhk_housing.py
 
       - name: Run Tier 2 official housing pipeline
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
-          HF_REPO_ID: ${{ secrets.HF_REPO_ID }}
+          HF_REPO_ID: ${{ vars.HF_REPO_ID || secrets.HF_REPO_ID }}
         run: python ingest_tier2_housing.py
 
       - name: Run Tier 3 SRPE PDF pilot
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
-          HF_REPO_ID: ${{ secrets.HF_REPO_ID }}
+          HF_REPO_ID: ${{ vars.HF_REPO_ID || secrets.HF_REPO_ID }}
         run: python ingest_srpe_pilot.py
-        
+
       - name: Commit quality_log.csv
+        if: always()
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add quality_log.csv
-          git diff --staged --quiet || git commit -m "chore: update quality_log.csv"
-          git push
+          if ! git diff --staged --quiet; then
+            git commit -m "chore: update quality_log.csv"
+            for attempt in 1 2 3 4 5; do
+              git pull --rebase && git push && break
+              if [ "$attempt" -eq 5 ]; then
+                echo "Failed to push quality_log.csv after 5 attempts" >&2
+                exit 1
+              fi
+              sleep $((RANDOM % 8 + 3))
+            done
+          fi

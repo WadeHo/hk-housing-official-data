@@ -7,6 +7,12 @@ from zoneinfo import ZoneInfo
 import pandas as pd
 import requests
 from huggingface_hub import HfApi, hf_hub_download
+try:
+    from huggingface_hub.errors import EntryNotFoundError
+except ImportError:
+    from huggingface_hub.utils import EntryNotFoundError
+
+from housing_schema import align_merged_dtypes, clean_and_type_dataframe
 
 HKT = ZoneInfo("Asia/Hong_Kong")
 TMP_DIR = Path("data_tmp")
@@ -88,10 +94,11 @@ def run_pipeline() -> None:
             if df_new.empty or pk not in df_new.columns:
                 raise ValueError(f"Empty response or missing primary key '{pk}'")
 
+            df_new = clean_and_type_dataframe(df_new, force_text_cols=(pk,))
             df_new["ingested_at_utc"] = ts_utc
             df_new["ingested_at_hkt"] = ts_hkt
 
-            # 若 Hugging Face 已有舊檔，先拉回合併去重（原子增量更新）
+            # 若 Hugging Face 已有舊檔，先拉回合併去重（僅 EntryNotFoundError 才開新檔，網路異常直接中斷防洗掉歷史）
             if hf_api:
                 try:
                     existing_file = hf_hub_download(
@@ -99,10 +106,12 @@ def run_pipeline() -> None:
                         filename=path_in_repo,
                         repo_type="dataset",
                         token=hf_token,
+                        force_download=True,
                     )
                     df_old = pd.read_parquet(existing_file)
+                    df_old = align_merged_dtypes(df_old, df_new)
                     df_merged = pd.concat([df_old, df_new], ignore_index=True)
-                except Exception:
+                except EntryNotFoundError:
                     df_merged = df_new
             else:
                 df_merged = df_new
@@ -113,7 +122,8 @@ def run_pipeline() -> None:
             # Data Quality Gate 斷言
             assert df_merged.duplicated(subset=[pk]).sum() == 0, f"Duplicate PK detected in {name}"
             if name == "hkma_hibor_daily" and "ir_1m" in df_merged.columns:
-                ir_1m = pd.to_numeric(df_merged["ir_1m"], errors="coerce").dropna()
+                assert pd.api.types.is_numeric_dtype(df_merged["ir_1m"]), "ir_1m must be numeric dtype"
+                ir_1m = df_merged["ir_1m"].dropna()
                 assert ((ir_1m >= 0) & (ir_1m <= 25)).all(), "ir_1m out of valid range (0-25%)"
 
             df_merged.to_parquet(local_path, index=False)

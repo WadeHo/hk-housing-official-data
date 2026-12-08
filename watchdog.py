@@ -6,7 +6,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from huggingface_hub import HfApi
+import pandas as pd
+from huggingface_hub import HfApi, hf_hub_download
 from huggingface_hub.hf_api import RepoFile
 
 HKT = ZoneInfo("Asia/Hong_Kong")
@@ -111,6 +112,38 @@ def find_hf_parquet_size(parquet_map: dict[str, int], keyword: str) -> tuple[str
     return matches[-1][0], total_size
 
 
+
+NUMERIC_SCHEMA_EXPECTATIONS = {
+    "hkma_hibor_daily": 1,
+    "hkma_interbank_liquidity_daily": 1,
+    "rvd_private_domestic_price_index_monthly": 1,
+    "rvd_private_domestic_rent_index_monthly": 1,
+    "srpe_pilot_transactions": 1,
+}
+
+
+def audit_parquet_numeric_schema(hf_token: str | None, hf_repo_id: str | None, hf_path: str, min_num_cols: int) -> str | None:
+    if not hf_repo_id or not hf_path:
+        return None
+    try:
+        local_p = hf_hub_download(
+            repo_id=hf_repo_id,
+            filename=hf_path,
+            repo_type="dataset",
+            token=hf_token or None,
+            force_download=True,
+        )
+        df = pd.read_parquet(local_p)
+        if df.empty:
+            return "parquet_empty(0 rows)"
+        num_cols = sum(1 for c in df.columns if pd.api.types.is_numeric_dtype(df[c]))
+        if num_cols < min_num_cols:
+            return f"all_string_schema(num_cols={num_cols}<{min_num_cols})"
+        return None
+    except Exception as exc:
+        return f"parquet_read_err({str(exc)[:40]})"
+
+
 def fmt_size(num_bytes: int) -> str:
     if num_bytes <= 0:
         return "0 B"
@@ -177,6 +210,10 @@ def main() -> None:
                 feed_problems.append(f"stale ({age_h:.1f}h > {STALE_HOURS:.0f}h)")
             if not hf_err and not hf_ok:
                 feed_problems.append("HF parquet missing/empty")
+            elif not hf_err and hf_ok and feed in NUMERIC_SCHEMA_EXPECTATIONS:
+                schema_err = audit_parquet_numeric_schema(hf_token, hf_repo_id, hf_path, NUMERIC_SCHEMA_EXPECTATIONS[feed])
+                if schema_err:
+                    feed_problems.append(schema_err)
 
             if feed_problems:
                 icon = "❌" if is_core else "⚠️"
@@ -231,6 +268,10 @@ def main() -> None:
     srpe_hf_path, srpe_hf_size = find_hf_parquet_size(parquet_map, "srpe_pilot_transactions.parquet")
     if not hf_err and srpe_hf_size <= 0:
         core_failures.append("[Tier 3 SRPE] HF data/srpe_pilot_transactions.parquet missing or 0 bytes")
+    elif not hf_err and srpe_hf_path:
+        srpe_schema_err = audit_parquet_numeric_schema(hf_token, hf_repo_id, srpe_hf_path, 1)
+        if srpe_schema_err:
+            core_failures.append(f"[Tier 3 SRPE] {srpe_schema_err}")
 
     # 3. Build Markdown Summary
     total_core = len(TIER1_CORE) + len(TIER2_CORE)

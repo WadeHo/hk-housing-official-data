@@ -3,6 +3,7 @@ import io
 import json
 import os
 import re
+import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -22,21 +23,38 @@ HEADERS = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36"}
 
 DATE_RE = re.compile(r"\b(\d{1,2}[-/]\d{1,2}[-/]\d{4})\b")
 PRICE_RE = re.compile(r"(?:HK\$|\$)?\s*([1-9]\d{0,2}(?:,\d{3})+(?:\.\d{1,2})?)")
-CANCEL_KEYWORDS = ("終止", "撤銷", "未有進展", "terminated", "cancelled", "canceled", "did not proceed")
+CANCEL_KEYWORDS = ("終止", "撤銷", "未有進展", "terminated", "cancelled", "canceled", "did not proceed", "not proceeded further", "not proceeded")
 
 
 def clean_cell(val) -> str:
     if val is None:
         return ""
-    return re.sub(r"\s+", " ", str(val)).strip()
+    normalized = unicodedata.normalize("NFKC", str(val))
+    return re.sub(r"\s+", " ", normalized).strip()
 
 
-def extract_price_hkd(cells: list[str]) -> float | None:
+def normalize_date_iso(raw_date: str) -> str | None:
+    if not raw_date:
+        return None
+    m = DATE_RE.search(raw_date)
+    if not m:
+        return None
+    token = m.group(1).replace("/", "-")
+    for fmt in ("%d-%m-%Y",):
+        try:
+            return datetime.strptime(token, fmt).strftime("%Y-%m-%d")
+        except ValueError:
+            continue
+    return None
+
+
+def extract_price_hkd(cells: list[str], category: str = "private") -> float | None:
+    # 租置計劃 (TPS) 單位成交價常低於 50 萬港元（約 15 萬至 50 萬），依類別設定合理下限
+    min_price = 100_000 if category.lower() in ("tps", "hos") else 500_000
     for c in cells:
         for m in PRICE_RE.finditer(c):
             num = float(m.group(1).replace(",", ""))
-            # 香港住宅一手成交價合理下限（排除面積或編號誤判）
-            if 500_000 <= num <= 2_000_000_000:
+            if min_price <= num <= 2_000_000_000:
                 return num
     return None
 
@@ -61,29 +79,39 @@ def parse_register_pdf(pdf_bytes: bytes, target: dict) -> tuple[list[dict], int]
                     if "Date of PASP" in row_text or "成交金額" in row_text or "Description of Residential" in row_text:
                         continue
 
-                    # 檢查前 3 欄是否含法定日期（DD-MM-YYYY 或 DD/MM/YYYY）
-                    first_three = cells[:3]
-                    dates_in_first_three = [DATE_RE.search(c).group(1) if DATE_RE.search(c) else "" for c in first_three]
-                    if not any(dates_in_first_three):
+                    # 檢查前 4 欄是否含法定日期（相容 HOS/TPS 第 0 欄為序號或單位編號而日期右移一欄之版面）
+                    first_four = cells[:4]
+                    dates_in_first_four = [DATE_RE.search(c).group(1) if DATE_RE.search(c) else "" for c in first_four]
+                    if not any(dates_in_first_four[:3]):
                         continue
 
-                    price_hkd = extract_price_hkd(cells)
+                    price_hkd = extract_price_hkd(cells, category=target.get("category", "private"))
                     if price_hkd is None:
                         continue
 
-                    # 判斷是否撻訂／終止／撤銷買賣合約
-                    date_col_c = dates_in_first_three[2] if len(dates_in_first_three) >= 3 else ""
-                    row_lower = row_text.lower()
-                    is_cancelled = bool(date_col_c) or any(kw in row_lower for kw in CANCEL_KEYWORDS)
+                    # 偵測是否為「序號/編號置前」版面（col 0 無日期、col 1 才是 PASP 日期），避免把 col 2 的正常 ASP 日期誤判為撻訂
+                    date_offset = 1 if (not dates_in_first_four[0] and len(dates_in_first_four) >= 2 and bool(dates_in_first_four[1])) else 0
+                    pasp_raw = dates_in_first_four[date_offset] if len(dates_in_first_four) > date_offset else ""
+                    asp_raw = dates_in_first_four[date_offset + 1] if len(dates_in_first_four) > date_offset + 1 else ""
+                    term_raw = dates_in_first_four[date_offset + 2] if len(dates_in_first_four) > date_offset + 2 else ""
 
+                    row_lower = row_text.lower()
+                    is_cancelled = bool(term_raw) or any(kw in row_lower for kw in CANCEL_KEYWORDS)
+
+                    col_a_val = cells[0] if len(cells) > 0 else ""
+                    col_b_val = cells[1] if len(cells) > 1 else ""
+                    col_c_val = cells[2] if len(cells) > 2 else ""
                     rows_out.append({
                         "development_name": target["development_name"],
                         "developer": target["developer"],
                         "category": target["category"],
                         "page_no": page_idx,
-                        "col_a": cells[0] if len(cells) > 0 else "",
-                        "col_b": cells[1] if len(cells) > 1 else "",
-                        "col_c_termination": cells[2] if len(cells) > 2 else "",
+                        "col_a": col_a_val,
+                        "col_b": col_b_val,
+                        "col_c_termination": col_c_val,
+                        "pasp_date_iso": normalize_date_iso(pasp_raw),
+                        "asp_date_iso": normalize_date_iso(asp_raw),
+                        "termination_date_iso": normalize_date_iso(term_raw),
                         "transaction_price_hkd": price_hkd,
                         "is_cancelled": is_cancelled,
                         "raw_row_text": row_text[:600],
@@ -101,28 +129,34 @@ def append_quality_log(row: dict) -> None:
             writer.writeheader()
         writer.writerow(row)
         
-def resolve_pdf_url(target: dict) -> str:
+def resolve_pdf_candidates(target: dict) -> list[str]:
     if target.get("url"):
-        return target["url"]
+        return [target["url"]]
     page_url = target["page_url"]
-    resp = requests.get(page_url, headers=HEADERS, timeout=30)
-    resp.raise_for_status()
-
-    # 先將 JSON 內常見的 \/ 還原成 /，再全文掃描 .pdf 連結
-    text = resp.text.replace(r"\/", "/")
-    matches = re.findall(
-        r'((?:https?://|/)[^\s"\'<>\\]+\.pdf(?:\?[^\s"\'<>\\]*)?)',
-        text,
-        re.IGNORECASE,
-    )
-    if matches:
-        # 優先挑檔名含 ROT / register / transaction 的連結
+    candidates: list[str] = []
+    try:
+        resp = requests.get(page_url, headers=HEADERS, timeout=30)
+        resp.raise_for_status()
+        text = resp.text.replace(r"\/", "/")
+        matches = re.findall(
+            r'((?:https?://|/)[^\s"\'<>\\]+\.pdf(?:\?[^\s"\'<>\\]*)?)',
+            text,
+            re.IGNORECASE,
+        )
         rot_matches = [m for m in matches if any(k in m.lower() for k in ("rot", "register", "transaction"))]
-        return urljoin(page_url, rot_matches[0] if rot_matches else matches[0])
+        other_matches = [m for m in matches if m not in rot_matches]
+        for m in rot_matches + other_matches:
+            full = urljoin(page_url, m)
+            if full not in candidates:
+                candidates.append(full)
+    except Exception:
+        pass
 
-    if target.get("fallback_url"):
-        return target["fallback_url"]
-    raise ValueError(f"No PDF link found on {page_url}")
+    if target.get("fallback_url") and target["fallback_url"] not in candidates:
+        candidates.append(target["fallback_url"])
+    if not candidates:
+        raise ValueError(f"No PDF link found on {page_url}")
+    return candidates
 
 def run_pipeline() -> None:
     now_utc = datetime.now(timezone.utc)
@@ -141,10 +175,24 @@ def run_pipeline() -> None:
     for target in targets:
         dev = target["development_name"]
         try:
-            pdf_url = resolve_pdf_url(target)
-            resp = requests.get(pdf_url, headers=HEADERS, timeout=60)
-            resp.raise_for_status()
-            parsed_rows, total_pages = parse_register_pdf(resp.content, {**target, "url": pdf_url})
+            cand_urls = resolve_pdf_candidates(target)
+            pdf_url = None
+            pdf_bytes = None
+            last_fetch_err = None
+            for cand in cand_urls:
+                try:
+                    resp = requests.get(cand, headers=HEADERS, timeout=60)
+                    resp.raise_for_status()
+                    if resp.content[:4] == b"%PDF":
+                        pdf_url = cand
+                        pdf_bytes = resp.content
+                        break
+                    last_fetch_err = f"Not a valid PDF file from {cand}"
+                except Exception as fe:
+                    last_fetch_err = str(fe)
+            if pdf_bytes is None or pdf_url is None:
+                raise ValueError(last_fetch_err or f"No valid PDF downloaded for {dev}")
+            parsed_rows, total_pages = parse_register_pdf(pdf_bytes, {**target, "url": pdf_url})
             if not parsed_rows:
                 raise ValueError("0 transaction rows extracted")
 

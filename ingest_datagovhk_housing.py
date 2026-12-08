@@ -9,6 +9,8 @@ import pandas as pd
 import requests
 from huggingface_hub import HfApi
 
+from housing_schema import clean_and_type_dataframe
+
 HKT = ZoneInfo("Asia/Hong_Kong")
 TMP_DIR = Path("data_tmp")
 TMP_DIR.mkdir(exist_ok=True)
@@ -84,12 +86,7 @@ def save_and_upload(
     if df.empty:
         raise ValueError(f"Empty dataframe for {name}")
 
-    df = df.dropna(how="all").reset_index(drop=True)
-    # 全部欄位轉乾淨字串或保持原相容型態，避免 Parquet 混型報錯
-    for col in df.columns:
-        if df[col].dtype == "object":
-            df[col] = df[col].astype(str).str.strip()
-
+    df = clean_and_type_dataframe(df)
     df["ingested_at_utc"] = ts_utc
     df["ingested_at_hkt"] = ts_hkt
 
@@ -106,16 +103,17 @@ def save_and_upload(
             commit_message=f"Update {name} ({ts_utc})",
         )
 
+    num_cols = sum(1 for c in df.columns if pd.api.types.is_numeric_dtype(df[c]))
     append_quality_log({
         "timestamp_utc": ts_utc,
         "timestamp_hkt": ts_hkt,
         "dataset": name,
         "status": "OK",
         "rows_total": len(df),
-        "latest_pk": f"cols={len(df.columns)}",
+        "latest_pk": f"cols={len(df.columns)}|num={num_cols}",
         "note": "uploaded_to_hf" if hf_api else "local_dry_run",
     })
-    print(f"[OK] {name}: {len(df)} rows, {len(df.columns)} cols")
+    print(f"[OK] {name}: {len(df)} rows, {len(df.columns)} cols ({num_cols} numeric)")
 
 
 def run_pipeline() -> None:

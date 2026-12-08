@@ -14,6 +14,8 @@ import pandas as pd
 import requests
 from huggingface_hub import HfApi
 
+from housing_schema import clean_and_type_dataframe
+
 HKT = ZoneInfo("Asia/Hong_Kong")
 TMP_DIR = Path("data_tmp")
 TMP_DIR.mkdir(exist_ok=True)
@@ -71,10 +73,7 @@ def save_and_upload(
     if df.empty:
         raise ValueError(f"Empty dataframe for {name}")
 
-    df = df.dropna(how="all").reset_index(drop=True)
-    for col in df.columns:
-        df[col] = df[col].fillna("").astype(str).str.strip()
-
+    df = clean_and_type_dataframe(df)
     df["ingested_at_utc"] = ts_utc
     df["ingested_at_hkt"] = ts_hkt
 
@@ -97,7 +96,7 @@ def save_and_upload(
         "dataset": name,
         "status": "OK",
         "rows_total": len(df),
-        "latest_pk": f"cols={len(df.columns)}",
+        "latest_pk": f"cols={len(df.columns)}|num={sum(1 for c in df.columns if pd.api.types.is_numeric_dtype(df[c]))}",
         "note": "uploaded_to_hf" if hf_api else "local_dry_run",
     })
     print(f"[OK] {name}: {len(df)} rows, {len(df.columns)} cols")
@@ -153,14 +152,32 @@ def load_bd_building_age() -> pd.DataFrame:
 
 def load_landsd_presale_gml() -> pd.DataFrame:
     resources = get_ckan_resources("hk-landsd-openmap-lao-pcrd")
-    gml_res = [r for r in resources if "GML" in str(r.get("format", "")).upper() or str(r.get("url", "")).lower().endswith(".gml")]
-    if not gml_res:
+    # Prefer direct downloadable GML/ZIP/XML links over interactive CSDI geoportal HTML pages
+    candidates = [
+        r for r in resources
+        if ("GML" in str(r.get("format", "")).upper() or str(r.get("url", "")).lower().endswith((".gml", ".zip", ".xml")))
+    ]
+    candidates.sort(key=lambda r: (1 if "geoportal" in str(r.get("url", "")).lower() else 0))
+    if not candidates:
         raise ValueError("GML resource not found for hk-landsd-openmap-lao-pcrd")
-    url = to_https(gml_res[0]["url"])
-    resp = requests.get(url, headers=HEADERS, timeout=60)
-    resp.raise_for_status()
 
-    raw = resp.content
+    raw = None
+    url = ""
+    last_err = ""
+    for res in candidates:
+        cand_url = to_https(res["url"])
+        resp = requests.get(cand_url, headers=HEADERS, timeout=60)
+        resp.raise_for_status()
+        cand_raw = resp.content
+        preview = cand_raw[:200].decode("utf-8", errors="ignore").strip().lower()
+        if preview.startswith("<!doctype html") or preview.startswith("<html"):
+            last_err = f"Received HTML portal page instead of GML from {cand_url}"
+            continue
+        raw = cand_raw
+        url = cand_url
+        break
+    if raw is None:
+        raise ValueError(last_err or "No direct non-HTML GML resource available from CKAN")
     buf = io.BytesIO(raw)
     if zipfile.is_zipfile(buf):
         with zipfile.ZipFile(buf) as zf:

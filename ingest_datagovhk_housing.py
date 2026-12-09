@@ -44,15 +44,38 @@ def find_resource_url(resources: list[dict], fmt: str, must_contain: list[str]) 
     raise ValueError(f"Resource not found for format={fmt}, keywords={must_contain}")
 
 
-def fetch_csv_df(url: str) -> pd.DataFrame:
+def parse_csv_text_df(text: str, header_anchor: str | None = None) -> pd.DataFrame:
+    """Parse CSV text while skipping leading title-banner lines (e.g. RVD 1.4M.csv / 1.3M.csv)."""
+    lines = text.splitlines()
+    skiprows = 0
+    if header_anchor:
+        anchor_low = header_anchor.strip().lower()
+        for idx, line in enumerate(lines[:15]):
+            cells = [c.strip().strip('"').lower() for c in next(csv.reader([line]))]
+            if anchor_low in cells:
+                skiprows = idx
+                break
+    else:
+        for idx, line in enumerate(lines[:10]):
+            cells = [c.strip().strip('"') for c in next(csv.reader([line]))]
+            non_empty = [c for c in cells if c]
+            if len(cells) >= 3 and len(non_empty) <= 1:
+                skiprows = idx + 1
+            else:
+                break
+
+    df = pd.read_csv(io.StringIO(text), dtype=str, keep_default_na=False, skiprows=skiprows)
+    df.columns = [str(c).strip() for c in df.columns]
+    return df
+
+
+def fetch_csv_df(url: str, header_anchor: str | None = None) -> pd.DataFrame:
     resp = requests.get(url, timeout=45)
     resp.raise_for_status()
     for enc in ("utf-8-sig", "utf-8", "cp1252", "latin1"):
         try:
             text = resp.content.decode(enc)
-            df = pd.read_csv(io.StringIO(text), dtype=str, keep_default_na=False)
-            df.columns = [str(c).strip() for c in df.columns]
-            return df
+            return parse_csv_text_df(text, header_anchor=header_anchor)
         except Exception:
             continue
     raise ValueError(f"Failed to decode CSV from {url}")
@@ -134,7 +157,7 @@ def run_pipeline() -> None:
     tasks = [
         (
             "rvd_private_domestic_price_index_monthly",
-            lambda: fetch_csv_df("https://www.rvd.gov.hk/datagovhk/1.4M.csv"),
+            lambda: fetch_csv_df("https://www.rvd.gov.hk/datagovhk/1.4M.csv", header_anchor="Month"),
         ),
         (
             "rvd_private_domestic_rent_index_monthly",
@@ -143,7 +166,8 @@ def run_pipeline() -> None:
                     get_ckan_resources("hk-rvd-tsinfo_rvd-property-market-statistics"),
                     "CSV",
                     ["private domestic", "rental indices", "monthly"],
-                )
+                ),
+                header_anchor="Month",
             ),
         ),
         (

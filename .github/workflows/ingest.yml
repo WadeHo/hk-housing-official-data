@@ -1,9 +1,6 @@
 name: Ingest HK Housing Official Data
 
 on:
-  schedule:
-    # Daily at 03:47 UTC (11:47 HKT, off-peak odd minute)
-    - cron: "47 3 * * *"
   workflow_dispatch:
 
 permissions:

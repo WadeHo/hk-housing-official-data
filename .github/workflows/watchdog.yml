@@ -1,9 +1,6 @@
 name: Housing Data Watchdog
 
 on:
-  schedule:
-    # Daily at 04:33 UTC (12:33 HKT — off-peak odd minute after ingest)
-    - cron: "33 4 * * *"
   workflow_dispatch:
 
 permissions:
